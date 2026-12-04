@@ -118,23 +118,22 @@ def rotate(xy, rotation, h, w):
 
 
 def unrotate(xy, rotation, h, w):
-    """Map (..., 2) points from the rotated frame back to the original h x w frame.
-
-    Copied from extract_swimming_pose_impr.py (importing that script pulls in
-    mmdet, mmpose and moviepy)."""
+    """Map (..., 2) points from the rotated frame back to the original h x w frame."""
     x, y = xy[..., 0], xy[..., 1]
     if rotation == 'cw':  # original (x, y) -> rotated (h-1-y, x)
         return np.stack([y, h - 1 - x], axis=-1)
     return np.stack([w - 1 - y, x], axis=-1)  # ccw: original (x, y) -> rotated (y, w-1-x)
 
 
-def crop_box_from_keypoints(kp, score, rotation, pose_hw, full_hw, margin=0.25,
+def crop_box_from_keypoints(kp, rating, rotation, pose_hw, full_hw, margin=0.25,
                             aspect=1024 / 768, thr=0.01):
     """Head-up crop box (x1, y1, x2, y2) in rotated full-res pixels, or None.
 
-    The box around the confident keypoints is grown by `margin` of its size on
-    every side, then widened along one axis to the Sapiens input aspect (H/W)."""
-    ok = score > thr
+    kp (17, 2) are one frame's keypoint (x, y) in the pose grid, and rating (17,)
+    their HRNet confidences. The box around the confident keypoints is grown by
+    `margin` of its size on every side, then widened along one axis to the Sapiens
+    input aspect (H/W)."""
+    ok = rating > thr
     if ok.sum() < 2:
         return None
     h, w = pose_hw
