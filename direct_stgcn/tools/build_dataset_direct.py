@@ -6,6 +6,11 @@ from collections import Counter
 
 import numpy as np
 
+from seg_utils import slice_seg
+
+# COCO joints used for the mask quality report: elbows and wrists.
+QC_JOINTS = {"elbow": (7, 8), "wrist": (9, 10)}
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -27,7 +32,64 @@ def parse_args():
         help="Swimmer IDs assigned only to final testing",
     )
     parser.add_argument("--fps", type=float, default=30.0)
+    parser.add_argument(
+        "--seg-dir",
+        help="Folder with extract_swimming_seg.py npz files. Adds "
+             "seg_joint_feat, part_feat and part_valid to every cycle",
+    )
+    parser.add_argument(
+        "--region-feat-dir",
+        help="Folder with extract_region_features.py npz files. Adds "
+             "region_feat_path to every cycle (paths are stored as "
+             "given, so train from the same folder)",
+    )
     return parser.parse_args()
+
+
+def load_seg_arrays(seg_dir, video_id, cache):
+    """Per-video seg arrays, read once (np.load re-reads a key on every access)."""
+    if video_id not in cache:
+        path = os.path.join(seg_dir, f"{video_id}.npz")
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Missing segmentation file: {path}")
+        with np.load(path) as z:
+            cache[video_id] = {
+                key: z[key]
+                for key in ("joint_seg", "part_feat", "part_valid", "processed")
+            }
+    return cache[video_id]
+
+
+def update_seg_qc(qc, video_id, seg_arrays, cycle_score):
+    """Accumulate how often elbow/wrist keypoints sit on their own body part."""
+    joint_seg = seg_arrays["seg_joint_feat"][0].astype(np.float32)  # (T, 17, 6)
+    stats = qc.setdefault(video_id, {"elbow": [], "wrist": [], "swap": [], "arm_valid": []})
+    for name, joints in QC_JOINTS.items():
+        for j in joints:
+            seen = cycle_score[0, :, j] > 0.01
+            own = joint_seg[seen, j, 0]
+            opp = joint_seg[seen, j, 1]
+            stats[name].extend(own.tolist())
+            stats["swap"].extend((opp > own).tolist())
+    # part order: seg_utils.PART_NAMES; 2-7 are the arm parts
+    stats["arm_valid"].extend(seg_arrays["part_valid"][:, 2:8].mean(axis=1).tolist())
+
+
+def print_seg_qc(qc):
+    print("\nMask quality per video (median own-part agreement; swap = "
+          "opposite side beat own side; arm parts valid):")
+    print(f"{'video':<24}{'elbow':>8}{'wrist':>8}{'swap':>8}{'arm ok':>8}")
+    flagged = []
+    for video_id, stats in sorted(qc.items()):
+        med = {k: float(np.median(v)) if v else float("nan") for k, v in stats.items()
+               if k in ("elbow", "wrist")}
+        swap = float(np.mean(stats["swap"])) if stats["swap"] else float("nan")
+        arm = float(np.mean(stats["arm_valid"])) if stats["arm_valid"] else float("nan")
+        print(f"{video_id:<24}{med['elbow']:>8.2f}{med['wrist']:>8.2f}{swap:>8.2f}{arm:>8.2f}")
+        if not med["wrist"] >= 0.5:
+            flagged.append(video_id)
+    if flagged:
+        print(f"Check these videos (wrist agreement < 0.5): {flagged}")
 
 
 def main():
@@ -57,6 +119,8 @@ def main():
     skipped_pending = 0
     skipped_unusable = 0
     skipped_unlabeled = 0
+    seg_cache = {}
+    seg_qc = {}
 
     with open(args.csv, newline="", encoding="utf-8-sig") as file:
         rows = csv.DictReader(file)
@@ -239,6 +303,25 @@ def main():
                 "end_time": end_time,
             }
 
+            if args.seg_dir:
+                seg = load_seg_arrays(args.seg_dir, video_id, seg_cache)
+                if len(seg["processed"]) != total_video_frames:
+                    raise ValueError(
+                        f"{video_id}: segmentation has {len(seg['processed'])} "
+                        f"frames, pose has {total_video_frames}"
+                    )
+                seg_arrays = slice_seg(seg, start_frame, end_frame)
+                annotation.update(seg_arrays)
+                update_seg_qc(seg_qc, video_id, seg_arrays, cycle_score)
+
+            if args.region_feat_dir:
+                region_path = os.path.join(args.region_feat_dir, f"{cycle_id}.npz")
+                if not os.path.isfile(region_path):
+                    raise FileNotFoundError(
+                        f"CSV row {row_number} requires missing file: {region_path}"
+                    )
+                annotation["region_feat_path"] = region_path
+
             annotations.append(annotation)
             if split_name == "train":
                 train_ids.append(cycle_id)
@@ -322,6 +405,8 @@ def main():
     print(f"Skipped pending: {skipped_pending}")
     print(f"Skipped unusable: {skipped_unusable}")
     print(f"Skipped unlabeled: {skipped_unlabeled}")
+    if seg_qc:
+        print_seg_qc(seg_qc)
 
 
 if __name__ == "__main__":
