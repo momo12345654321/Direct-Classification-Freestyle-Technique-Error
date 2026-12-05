@@ -68,13 +68,12 @@ REGION_SETS = {
 }
 
 # COCO-17 joint -> (own Goliath classes, opposite-side classes, limb part ending here).
-_HEAD = PARTS['head']
 JOINT_PARTS = [
-    (_HEAD, (), None),                       # 0 nose
-    (_HEAD, (), None),                       # 1 left eye
-    (_HEAD, (), None),                       # 2 right eye
-    (_HEAD, (), None),                       # 3 left ear
-    (_HEAD, (), None),                       # 4 right ear
+    (PARTS['head'], (), None),               # 0 nose
+    (PARTS['head'], (), None),               # 1 left eye
+    (PARTS['head'], (), None),               # 2 right eye
+    (PARTS['head'], (), None),               # 3 left ear
+    (PARTS['head'], (), None),               # 4 right ear
     ((10, 21, 22, 1), (19,), None),          # 5 left shoulder
     ((19, 21, 22, 1), (10,), None),          # 6 right shoulder
     ((10, 6), (19, 15), 'l_upper_arm'),      # 7 left elbow
@@ -147,8 +146,7 @@ def crop_box_from_keypoints(kp, rating, rotation, pose_hw, full_hw, margin=0.25,
     y1, y2 = y1 - margin * bh, y2 + margin * bh
     bw, bh = x2 - x1, y2 - y1
     if bh / bw < aspect:  # too wide: grow height
-        grow = (bw * aspect - bh) / 2
-        y1, y2 = y1 - grow, y2 + grow
+        y1, y2 = y1 - ((bw * aspect - bh) / 2), y2 + ((bw * aspect - bh) / 2)
     else:                 # too tall: grow width
         grow = (bh / aspect - bw) / 2
         x1, x2 = x1 - grow, x2 + grow
