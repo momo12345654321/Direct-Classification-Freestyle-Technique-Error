@@ -12,6 +12,10 @@ Writes <output-dir>/c{id:04d}.npz with
     feat    (variants, streams, num_windows, D) float16
     valid   (variants, streams, num_windows)    region present in >= --min-region-frac of the window
     streams (streams,)                          stream names, 'whole' first
+    side    ()                                  the video's CSV side (lside/rside)
+
+The CSV 'side' column says which arm the labels describe (lside: left, rside: right).
+With --regions 5reg the arm streams are 'labelled_arm' (that arm) and 'other_arm'.
 
 The encoder is not bundled. Pass either
     --encoder torchscript:/path/encoder.pt  a TorchScript module mapping (B, 3, T, H, W) float clips
@@ -38,7 +42,7 @@ import cv2
 import numpy as np
 import torch
 
-from seg_utils import REGION_SETS, class_lut, cycle_frame_range, rotate_frame
+from seg_utils import REGION_SETS, class_lut, cycle_frame_range, region_classes, rotate_frame
 
 
 def parse_args():
@@ -49,7 +53,7 @@ def parse_args():
     parser.add_argument('--output-dir', required=True)
     parser.add_argument('--encoder', required=True, help='torchscript:<file> or module:<file.py>')
     parser.add_argument('--regions', choices=sorted(REGION_SETS), default='5reg',
-                        help='5reg = head, torso, left arm, right arm, legs; 4reg = B-MoE grouping')
+                        help='5reg = head, torso, labelled arm, other arm, legs; 4reg = B-MoE grouping')
     parser.add_argument('--id-column', default='cycle_num', help='cycle_num (direct) or phase_num (phase)')
     parser.add_argument('--variants', type=int, default=5, help='window placements per training cycle')
     parser.add_argument('--single-variant-swimmers', nargs='*', default=[],
@@ -209,7 +213,6 @@ def main():
     args = parse_args()
     os.makedirs(args.output_dir, exist_ok=True)
     streams = list(REGION_SETS[args.regions])
-    luts = [class_lut(REGION_SETS[args.regions][s]) for s in streams]
     single_variant = set(args.single_variant_swimmers)
     encoder = Encoder(args)
 
@@ -221,11 +224,17 @@ def main():
                 todo.append((row, out_path))
         if not todo:
             continue
+        sides = {row.get('side', '').strip() for row in rows}
+        if len(sides) != 1:
+            raise ValueError(f'{video_id}: cycles disagree on the side column: {sorted(sides)}')
+        side = sides.pop()
+        regions = region_classes(args.regions, side)   # raises unless lside / rside
+        luts = [class_lut(regions[s]) for s in streams]
         seg = load_seg(osp.join(args.seg_dir, f'{video_id}.npz'))
         map_index = {int(f): i for i, f in enumerate(seg['map_frames'])}
         total = len(seg['crop_box'])
         ranges = [cycle_frame_range(row, args.fps, total) for row, _ in todo]
-        print(f'{video_id}: {len(todo)} cycles')
+        print(f'{video_id} ({side}): {len(todo)} cycles')
 
         cap = cv2.VideoCapture(find_video(args.video_dir, video_id))
         rotated, pending, idx = {}, list(range(len(todo))), 0
@@ -270,7 +279,8 @@ def main():
                 if clips:
                     encode()
                 np.savez(out_path, feat=feat, valid=valid, streams=np.array(streams),
-                         video=np.array(video_id), start_frame=start, end_frame=end)
+                         video=np.array(video_id), side=np.array(side), start_frame=start,
+                         end_frame=end)
                 print(f'  {osp.basename(out_path)}: frames {start}-{end}, valid windows per stream '
                       + ', '.join(f'{s}={valid[0, i].sum()}' for i, s in enumerate(streams)))
                 pending.remove(i)

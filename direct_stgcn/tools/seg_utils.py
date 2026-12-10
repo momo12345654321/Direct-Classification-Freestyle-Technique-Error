@@ -43,17 +43,25 @@ def _union(*parts):
 
 
 ALL_BODY = tuple(range(1, NUM_GOLIATH_CLASSES))
+LEFT_ARM = _union('l_upper_arm', 'l_forearm', 'l_hand')
+RIGHT_ARM = _union('r_upper_arm', 'r_forearm', 'r_hand')
+
+# The CSV 'side' column names the arm the error labels describe:
+# lside -> left arm, rside -> right arm. Value: (labelled arm, other arm).
+SIDES = {'lside': (LEFT_ARM, RIGHT_ARM), 'rside': (RIGHT_ARM, LEFT_ARM)}
 
 # Streams for the B-MoE semantic branch: one global "whole swimmer" stream (the
 # cross-attention query) plus one stream per expert region.
 REGION_SETS = {
-    # Swimming adaptation (plan B2): the two arms are separate experts.
+    # Swimming adaptation (plan B2): the two arms are separate experts, named by
+    # role. Their classes depend on the video's side and are filled in by
+    # region_classes().
     '5reg': {
         'whole': ALL_BODY,
         'head': _union('head'),
         'torso': _union('torso'),
-        'left_arm': _union('l_upper_arm', 'l_forearm', 'l_hand'),
-        'right_arm': _union('r_upper_arm', 'r_forearm', 'r_hand'),
+        'labelled_arm': None,
+        'other_arm': None,
         'legs': _union('l_thigh', 'l_shank', 'l_foot', 'r_thigh', 'r_shank', 'r_foot'),
     },
     # B-MoE's original grouping: head, body, upper limbs, lower limbs (ablation B-4reg).
@@ -61,11 +69,20 @@ REGION_SETS = {
         'whole': ALL_BODY,
         'head': _union('head'),
         'body': _union('torso'),
-        'upper_limbs': _union('l_upper_arm', 'l_forearm', 'l_hand',
-                              'r_upper_arm', 'r_forearm', 'r_hand'),
+        'upper_limbs': LEFT_ARM + RIGHT_ARM,
         'lower_limbs': _union('l_thigh', 'l_shank', 'l_foot', 'r_thigh', 'r_shank', 'r_foot'),
     },
 }
+
+
+def region_classes(region_set, side):
+    """{stream: Goliath classes} of a region set for a video recorded from `side`."""
+    if side not in SIDES:
+        raise ValueError(f"side must be one of {sorted(SIDES)}, got {side!r}")
+    labelled, other = SIDES[side]
+    fill = {'labelled_arm': labelled, 'other_arm': other}
+    return {name: fill[name] if classes is None else classes
+            for name, classes in REGION_SETS[region_set].items()}
 
 # COCO-17 joint -> (own Goliath classes, opposite-side classes, limb part ending here).
 JOINT_PARTS = [

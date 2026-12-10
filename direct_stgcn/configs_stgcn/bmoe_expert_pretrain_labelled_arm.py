@@ -1,11 +1,13 @@
-# B-MoE expert pretraining (plan B9): one M3E expert on the left-arm region features alone,
-# trained on the 4 technique labels. Its 'expert.*' weights initialise the left-arm expert of
+# B-MoE expert pretraining (plan B9): one M3E expert on the labelled-arm region features alone,
+# trained on the 4 technique labels. Its 'expert.*' weights initialise the labelled-arm expert of
 # stgcn_swimming_errors_bmoe_s2.py (set expert_ckpts there).
-# Only the arm experts are pretrained: every label is an arm error, so there are no head-,
-# torso- or leg-specific classes. The GloVe alignment loss is not used (plan B10).
-stream = 'left_arm'
+# The labels describe only the arm on the recorded side (lside: left, rside: right), which the
+# 'labelled_arm' stream always shows, so this one expert learns from every cycle. 'other_arm' is
+# not pretrained: its label is not recorded. Head, torso and legs have no region-specific
+# classes. The GloVe alignment loss is not used (plan B10).
+stream = 'labelled_arm'
 
-streams = ['whole', 'head', 'torso', 'left_arm', 'right_arm', 'legs']
+streams = ['whole', 'head', 'torso', 'labelled_arm', 'other_arm', 'legs']
 expert_cfg = dict(in_dim=1408, dim=256, num_heads=4, num_tokens=8, kernel_size=3, kernel_scale=3, dropout=0.1)
 
 model = dict(

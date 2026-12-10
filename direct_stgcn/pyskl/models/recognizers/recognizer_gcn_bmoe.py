@@ -132,7 +132,8 @@ class RecognizerExpertPretrain(BaseRecognizer):
     """One M3E expert on one region's features + a linear head (plan B9).
 
     B-MoE pretrains every expert on the classes of its own region. Here every label
-    is an arm error, so only the arm experts are pretrained, on all 4 classes.
+    is an arm error about the arm on the recorded side, so only the 'labelled_arm'
+    expert is pretrained, on all 4 classes.
     Its checkpoint's 'expert.*' weights are loaded by RecognizerGCNBMoE through
     `expert_pretrained`, so `expert` must match the fusion's M3E settings.
 

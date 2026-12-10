@@ -5,19 +5,22 @@
 #   2. extract_region_features.py --regions 5reg --output-dir data/swimming/region_feat_5reg ...
 #   3. build_dataset_direct.py --region-feat-dir data/swimming/region_feat_5reg
 #        --output data/swimming/datasets/swimming_errors_all_bmoe.pkl ...
-#   4. Pretrain the arm experts (bmoe_expert_pretrain_{left,right}_arm.py) and set expert_ckpts.
-#      Set expert_ckpts = dict() to train every expert from scratch instead.
+#   4. Pretrain the labelled-arm expert (bmoe_expert_pretrain_labelled_arm.py) and set
+#      expert_ckpts. Set expert_ckpts = dict() to train every expert from scratch instead.
 
 # EDIT: the A0 run's best checkpoint (mmcv names it best_mean_class_accuracy_epoch_<n>.pth).
 a0_checkpoint = './work_dirs/stgcn_swimming_errors/best_mean_class_accuracy_epoch_N.pth'
-# EDIT: the expert-pretraining runs' best checkpoints.
+# True if a0_checkpoint was trained with mirroring (stgcn_swimming_errors_mirror.py): the
+# ST-GCN must see the joint layout it was trained on.
+mirror = False
+# EDIT: the expert-pretraining run's best checkpoint.
 expert_ckpts = dict(
-    left_arm='./work_dirs/bmoe_expert_pretrain_left_arm/best_mean_class_accuracy_epoch_N.pth',
-    right_arm='./work_dirs/bmoe_expert_pretrain_right_arm/best_mean_class_accuracy_epoch_N.pth')
+    labelled_arm='./work_dirs/bmoe_expert_pretrain_labelled_arm/best_mean_class_accuracy_epoch_N.pth')
 
 # Stream order of region_feat. 'whole' (the whole-swimmer crop) is the cross-attention query;
-# every other stream gets an M3E expert (plan B2, B3).
-streams = ['whole', 'head', 'torso', 'left_arm', 'right_arm', 'legs']
+# every other stream gets an M3E expert (plan B2, B3). 'labelled_arm' is the arm the CSV side
+# names (lside: left, rside: right); 'other_arm' is the other one.
+streams = ['whole', 'head', 'torso', 'labelled_arm', 'other_arm', 'legs']
 # M3E settings; must match bmoe_expert_pretrain_*.py so the pretrained experts load.
 expert_cfg = dict(in_dim=1408, dim=256, num_heads=4, num_tokens=8, kernel_size=3, kernel_scale=3, dropout=0.1)
 
@@ -45,6 +48,7 @@ dataset_type = 'PoseDataset'
 ann_file = 'data/swimming/datasets/swimming_errors_all_bmoe.pkl'
 region_feat_dir = None   # e.g. 'data/swimming/region_feat_silhouette' to swap feature sets without a rebuild
 train_pipeline = [
+    dict(type='MirrorToLabelledSide', enabled=mirror),
     dict(type='PreNormalize2D'),
     dict(type='GenSkeFeat', dataset='coco', feats=['j']),
     dict(type='LoadRegionFeat', streams=streams, feat_dir=region_feat_dir),
@@ -55,6 +59,7 @@ train_pipeline = [
     dict(type='ToTensor', keys=['keypoint', 'region_feat', 'region_valid'])
 ]
 val_pipeline = [
+    dict(type='MirrorToLabelledSide', enabled=mirror),
     dict(type='PreNormalize2D'),
     dict(type='GenSkeFeat', dataset='coco', feats=['j']),
     dict(type='LoadRegionFeat', streams=streams, feat_dir=region_feat_dir),
@@ -65,6 +70,7 @@ val_pipeline = [
     dict(type='ToTensor', keys=['keypoint', 'region_feat', 'region_valid'])
 ]
 test_pipeline = [
+    dict(type='MirrorToLabelledSide', enabled=mirror),
     dict(type='PreNormalize2D'),
     dict(type='GenSkeFeat', dataset='coco', feats=['j']),
     dict(type='LoadRegionFeat', streams=streams, feat_dir=region_feat_dir),
