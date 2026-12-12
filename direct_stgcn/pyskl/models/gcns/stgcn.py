@@ -1,13 +1,70 @@
 import copy as cp
 import torch
 import torch.nn as nn
-from mmcv.runner import load_checkpoint
-
 from ...utils import Graph, cache_checkpoint
 from ..builder import BACKBONES
 from .utils import mstcn, unit_gcn, unit_tcn
 
 EPS = 1e-4
+
+
+def load_expanded(backbone, path):
+    """Load an STGCN checkpoint into `backbone`, growing it to more nodes/channels.
+
+    Accepts a whole-recognizer checkpoint (keys 'backbone.*'; everything else,
+    e.g. the classifier 'cls_head.*', is dropped) or a backbone-only one. Tensors
+    whose shape already matches are copied as they are. Three kinds may be larger
+    in `backbone` than in the checkpoint, when nodes or input channels were added:
+
+        data_bn.*              old (node, channel) entries copied; new entries
+                               start as a pass-through (weight 1, bias 0, mean 0, var 1)
+        gcn.0.gcn.conv.weight  old input channels copied; new input channels start at 0
+        *.PA                   old node block copied; new entries start at 1 (the
+                               'importance' default)
+
+    The fixed graph buffers (*.A) are rebuilt from the config, not loaded; their
+    old-node block must equal the checkpoint's, which checks the joint layout.
+    Any other missing, unexpected or mismatched tensor raises an error.
+    """
+    ckpt = torch.load(cache_checkpoint(path), map_location='cpu', weights_only=False)
+    sd = ckpt.get('state_dict', ckpt)
+    if any(k.startswith('backbone.') for k in sd):
+        sd = {k[len('backbone.'):]: v for k, v in sd.items() if k.startswith('backbone.')}
+    own = backbone.state_dict()
+    missing, unexpected = sorted(set(own) - set(sd)), sorted(set(sd) - set(own))
+    if missing or unexpected:
+        raise KeyError(f'{path} does not fit this STGCN. Missing: {missing[:5]}, unexpected: {unexpected[:5]}')
+
+    c_old = sd['gcn.0.gcn.conv.weight'].shape[1]
+    v_old = sd['data_bn.weight'].numel() // c_old
+    c_new, v_new = backbone.in_channels, own['data_bn.weight'].numel() // backbone.in_channels
+    new, expanded = {}, []
+    for k, old in sd.items():
+        cur = own[k]
+        if k.endswith('.A'):
+            if not torch.allclose(cur[:, :v_old, :v_old], old.to(cur.dtype)):
+                raise ValueError(f'{k}: the graph of the first {v_old} nodes differs from the checkpoint')
+            new[k] = cur
+            continue
+        if old.shape == cur.shape:
+            new[k] = old
+            continue
+        if k.startswith('data_bn.') and old.dim() == 1:
+            t = torch.ones_like(cur) if k.endswith(('weight', 'running_var')) else torch.zeros_like(cur)
+            t.view(v_new, c_new)[:v_old, :c_old] = old.view(v_old, c_old)
+        elif k == 'gcn.0.gcn.conv.weight':
+            t = torch.zeros_like(cur)
+            t[:, :c_old] = old
+        elif k.endswith('.PA'):
+            t = torch.ones_like(cur)
+            t[:, :v_old, :v_old] = old
+        else:
+            raise ValueError(f'{k}: checkpoint shape {tuple(old.shape)} cannot grow to {tuple(cur.shape)}')
+        new[k] = t
+        expanded.append(k)
+    backbone.load_state_dict(new, strict=True)
+    print(f'Loaded {path}: {len(new)} tensors, {len(expanded)} expanded '
+          f'({v_old}x{c_old} -> {v_new}x{c_new} nodes x channels)')
 
 
 class STGCNBlock(nn.Module):
@@ -67,6 +124,7 @@ class STGCN(nn.Module):
                  inflate_stages=[5, 8],
                  down_stages=[5, 8],
                  pretrained=None,
+                 frozen_blocks=(),
                  **kwargs):
         super().__init__()
 
@@ -116,10 +174,21 @@ class STGCN(nn.Module):
         self.gcn = nn.ModuleList(modules)
         self.pretrained = pretrained
 
+        # Blocks listed here get no gradient and keep their BatchNorm statistics fixed.
+        self.frozen_blocks = tuple(frozen_blocks)
+        for i in self.frozen_blocks:
+            for p in self.gcn[i].parameters():
+                p.requires_grad = False
+
     def init_weights(self):
         if isinstance(self.pretrained, str):
-            self.pretrained = cache_checkpoint(self.pretrained)
-            load_checkpoint(self, self.pretrained, strict=False)
+            load_expanded(self, self.pretrained)
+
+    def train(self, mode=True):
+        super().train(mode)
+        for i in self.frozen_blocks:
+            self.gcn[i].eval()
+        return self
 
     def forward(self, x):
         N, M, T, V, C = x.size()

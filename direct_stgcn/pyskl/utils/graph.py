@@ -83,7 +83,7 @@ class Graph:
         self.nx_node = nx_node
 
         assert nx_node == 1 or mode == 'random', "nx_node can be > 1 only if mode is 'random'"
-        assert layout in ['openpose', 'nturgb+d', 'coco', 'handmp']
+        assert layout in ['openpose', 'nturgb+d', 'coco', 'coco_parts', 'handmp']
 
         self.get_layout(layout)
         self.hop_dis = get_hop_distance(self.num_node, self.inward, max_hop)
@@ -121,6 +121,17 @@ class Graph:
                 (1, 0), (3, 1), (2, 0), (4, 2)
             ]
             self.center = 0
+        elif layout == 'coco_parts':
+            # coco joints 0-16 plus 4 arm-part nodes with no edges to the joints:
+            # 17 labelled upper arm - 18 labelled forearm, 19 other upper arm - 20 other forearm.
+            # Each part pair is its own component with its upper arm as hop centre.
+            self.num_node = 21
+            self.inward = [
+                (15, 13), (13, 11), (16, 14), (14, 12), (11, 5), (12, 6),
+                (9, 7), (7, 5), (10, 8), (8, 6), (5, 0), (6, 0),
+                (1, 0), (3, 1), (2, 0), (4, 2), (18, 17), (20, 19)
+            ]
+            self.center = (0, 17, 19)
         elif layout == 'handmp':
             self.num_node = 21
             self.inward = [
@@ -140,7 +151,9 @@ class Graph:
         adj[self.hop_dis <= self.max_hop] = 1
         normalize_adj = normalize_digraph(adj)
         hop_dis = self.hop_dis
-        center = self.center
+        # Hop distance of every node to the nearest centre (one centre per component).
+        centers = self.center if isinstance(self.center, tuple) else (self.center, )
+        center_dis = hop_dis[:, list(centers)].min(axis=1)
 
         A = []
         for hop in range(self.max_hop + 1):
@@ -149,7 +162,7 @@ class Graph:
             for i in range(self.num_node):
                 for j in range(self.num_node):
                     if hop_dis[j, i] == hop:
-                        if hop_dis[j, center] >= hop_dis[i, center]:
+                        if center_dis[j] >= center_dis[i]:
                             a_close[j, i] = normalize_adj[j, i]
                         else:
                             a_further[j, i] = normalize_adj[j, i]

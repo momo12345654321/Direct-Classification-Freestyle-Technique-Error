@@ -122,6 +122,28 @@ def mean_class_accuracy(scores, labels):
     return mean_class_acc
 
 
+def f1_macro(scores, labels):
+    """Macro-averaged F1 over the classes present in labels or predictions.
+
+    Args:
+        scores (list[np.ndarray]): Prediction scores for each class.
+        labels (list[int]): Ground truth labels.
+
+    Returns:
+        float: Macro F1.
+    """
+    pred = np.argmax(scores, axis=1)
+    labels = np.asarray(labels, dtype=np.int64)
+    f1s = []
+    for c in np.union1d(pred, labels):
+        tp = np.sum((pred == c) & (labels == c))
+        fp = np.sum((pred == c) & (labels != c))
+        fn = np.sum((pred != c) & (labels == c))
+        denom = 2 * tp + fp + fn
+        f1s.append(2 * tp / denom if denom else 0.0)
+    return float(np.mean(f1s))
+
+
 def top_k_accuracy(scores, labels, topk=(1, )):
     """Calculate top k accuracy score.
 

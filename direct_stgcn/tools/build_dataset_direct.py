@@ -27,7 +27,23 @@ def parse_args():
         help="Swimmer IDs assigned only to final testing",
     )
     parser.add_argument("--fps", type=float, default=30.0)
+    parser.add_argument(
+        "--seg-dir",
+        help="Folder of extract_swimming_seg.py outputs (<video>.npz). When given, "
+             "each cycle also gets its arm-part features (part_feat).",
+    )
     return parser.parse_args()
+
+
+def load_part_feat(seg_dir, video_id, cache):
+    """part_feat (T, 4, 8) and processed (T,) of one video, loaded once per video."""
+    if video_id not in cache:
+        path = os.path.join(seg_dir, f"{video_id}.npz")
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Missing segmentation file: {path}")
+        with np.load(path) as seg:
+            cache[video_id] = (seg["part_feat"], seg["processed"])
+    return cache[video_id]
 
 
 def main():
@@ -57,6 +73,7 @@ def main():
     skipped_pending = 0
     skipped_unusable = 0
     skipped_unlabeled = 0
+    seg_cache = {}
 
     with open(args.csv, newline="", encoding="utf-8-sig") as file:
         rows = csv.DictReader(file)
@@ -221,6 +238,19 @@ def main():
                     f"Non-finite scores in {cycle_id}"
                 )
 
+            if args.seg_dir:
+                part_feat, processed = load_part_feat(args.seg_dir, video_id, seg_cache)
+                if part_feat.shape[0] != total_video_frames:
+                    raise ValueError(
+                        f"{video_id}.npz has {part_feat.shape[0]} frames but the pose "
+                        f"file has {total_video_frames}"
+                    )
+                if not processed[start_frame:end_frame].all():
+                    raise ValueError(
+                        f"Cycle {cycle_id}: frames {start_frame}:{end_frame} of {video_id} "
+                        f"were not all segmented; re-run extract_swimming_seg.py with --cycles-csv"
+                    )
+
             annotation = {
                 "frame_dir": cycle_id,
                 "label": label,
@@ -238,6 +268,8 @@ def main():
                 "start_time": start_time,
                 "end_time": end_time,
             }
+            if args.seg_dir:
+                annotation["part_feat"] = part_feat[start_frame:end_frame].astype(np.float32)
 
             annotations.append(annotation)
             if split_name == "train":

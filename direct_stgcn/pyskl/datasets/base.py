@@ -12,7 +12,7 @@ from mmcv.utils import print_log
 from torch.utils.data import Dataset
 
 from pyskl.smp import auto_mix2
-from ..core import mean_average_precision, mean_class_accuracy, top_k_accuracy
+from ..core import f1_macro, mean_average_precision, mean_class_accuracy, top_k_accuracy
 from .pipelines import Compose
 
 
@@ -172,7 +172,7 @@ class BaseDataset(Dataset, metaclass=ABCMeta):
                 metric_options['top_k_accuracy'], **deprecated_kwargs)
 
         metrics = metrics if isinstance(metrics, (list, tuple)) else [metrics]
-        allowed_metrics = ['top_k_accuracy', 'mean_class_accuracy', 'mean_average_precision']
+        allowed_metrics = ['top_k_accuracy', 'mean_class_accuracy', 'mean_average_precision', 'f1_macro']
 
         for metric in metrics:
             if metric not in allowed_metrics:
@@ -211,6 +211,12 @@ class BaseDataset(Dataset, metaclass=ABCMeta):
                 eval_results['mean_class_accuracy'] = mean_acc
                 log_msg = f'\nmean_acc\t{mean_acc:.4f}'
                 print_log(log_msg, logger=logger)
+                continue
+
+            if metric == 'f1_macro':
+                f1 = f1_macro(results, gt_labels)
+                eval_results['f1_macro'] = f1
+                print_log(f'\nf1_macro\t{f1:.4f}', logger=logger)
                 continue
 
             if metric == 'mean_average_precision':

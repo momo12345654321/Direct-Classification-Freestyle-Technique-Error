@@ -35,6 +35,7 @@ def parse_args():
         action='store_true',
         help='whether to test the best checkpoint (if applicable) after training')
     parser.add_argument('--seed', type=int, default=None, help='random seed')
+    parser.add_argument('--work-dir', help='overrides work_dir in the config (e.g. one folder per seed)')
     parser.add_argument(
         '--deterministic',
         action='store_true',
@@ -67,8 +68,10 @@ def main():
         torch.backends.cudnn.benchmark = True
 
     # work_dir is determined in this priority:
-    # config file > default (base filename)
-    if cfg.get('work_dir', None) is None:
+    # --work-dir > config file > default (base filename)
+    if args.work_dir:
+        cfg.work_dir = args.work_dir
+    elif cfg.get('work_dir', None) is None:
         # use config filename as default work_dir if cfg.work_dir is None
         cfg.work_dir = osp.join('./work_dirs', osp.splitext(osp.basename(args.config))[0])
 

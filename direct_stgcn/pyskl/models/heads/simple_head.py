@@ -138,6 +138,26 @@ class GCNHead(SimpleHead):
 
 
 @HEADS.register_module()
+class GCNHeadSplit(GCNHead):
+    """GCNHead that averages two groups of nodes separately, side by side.
+
+    Nodes [0, split) and [split, V) are each averaged over persons, frames and
+    their own nodes; the two vectors are concatenated, so in_channels is twice the
+    backbone width (e.g. 512 for joints | parts with a 256-wide ST-GCN).
+    """
+
+    def __init__(self, num_classes, in_channels, split=17, **kwargs):
+        super().__init__(num_classes, in_channels, **kwargs)
+        self.split = split
+
+    def forward(self, x):
+        N, M, C, T, V = x.shape
+        x = torch.cat([x[..., :self.split].mean(dim=(1, 3, 4)),
+                       x[..., self.split:].mean(dim=(1, 3, 4))], dim=1)
+        return super().forward(x)
+
+
+@HEADS.register_module()
 class TSNHead(BaseHead):
 
     def __init__(self,
